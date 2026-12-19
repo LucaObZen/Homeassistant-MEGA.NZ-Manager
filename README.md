@@ -1,0 +1,1 @@
+# Homeassistant-MEGA.NZ-Manager
