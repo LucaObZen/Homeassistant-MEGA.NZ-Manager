@@ -1,0 +1,23 @@
+name: MEGA Manager
+version: "0.1.0"
+slug: mega_manager
+description: Sfoglia, scarica, carica e sincronizza MEGA.nz; carica i backup di Home Assistant su MEGA
+url: https://mega.nz
+arch:
+  - amd64
+  - aarch64
+init: false
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:cloud-sync
+panel_title: MEGA
+panel_admin: true
+map:
+  - type: media
+    read_only: false
+  - type: share
+    read_only: false
+  - type: backup
+    read_only: false

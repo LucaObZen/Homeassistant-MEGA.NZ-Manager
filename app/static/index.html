@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MEGA Manager</title>
+<style>
+:root{--bg:#fafafa;--card:#fff;--fg:#212121;--mut:#727272;--line:#e0e0e0;--acc:#03a9f4;--accfg:#fff;--bad:#db4437;--ok:#0f9d58}
+@media (prefers-color-scheme:dark){:root{--bg:#111;--card:#1c1c1c;--fg:#e1e1e1;--mut:#9b9b9b;--line:#333;--acc:#42a5f5;--accfg:#06121c;--bad:#ef5350;--ok:#4caf50}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif}
+header{display:flex;gap:4px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--card);position:sticky;top:0;z-index:5;flex-wrap:wrap}
+header h1{font-size:16px;margin:0 12px 0 0}
+nav button{background:none;border:0;color:var(--mut);padding:8px 12px;border-radius:8px;cursor:pointer;font:inherit}
+nav button.on{background:var(--acc);color:var(--accfg)}
+main{max-width:1000px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+h2{font-size:15px;margin:0 0 10px}
+button.b{background:var(--acc);color:var(--accfg);border:0;border-radius:8px;padding:7px 12px;cursor:pointer;font:inherit}
+button.g{background:none;color:var(--acc);border:1px solid var(--line);border-radius:8px;padding:5px 10px;cursor:pointer;font:inherit}
+button.d{color:var(--bad)}button:disabled{opacity:.5;cursor:default}
+input,select{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit;max-width:100%}
+input[type=text],input[type=email],input[type=password],input[type=number]{width:100%}
+label{display:block;margin:8px 0 3px;color:var(--mut);font-size:12px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row>.grow{flex:1;min-width:180px}
+table{width:100%;border-collapse:collapse}td,th{padding:7px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{color:var(--mut);font-weight:500;font-size:12px}td.n{word-break:break-all}.r{text-align:right;white-space:nowrap}
+a.l{color:var(--acc);cursor:pointer;text-decoration:none}.mut{color:var(--mut)}.bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden}
+.bar>i{display:block;height:100%;background:var(--acc)}
+.crumb{margin-bottom:10px}.crumb a{color:var(--acc);cursor:pointer}
+.tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;background:var(--line)}
+.tag.running{background:var(--acc);color:var(--accfg)}.tag.done{background:var(--ok);color:#fff}.tag.error{background:var(--bad);color:#fff}
+pre{margin:6px 0 0;padding:8px;background:var(--bg);border-radius:8px;max-height:170px;overflow:auto;font-size:12px;white-space:pre-wrap}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#333;color:#fff;padding:10px 16px;border-radius:10px;display:none;max-width:90%;z-index:20}
+#toast.err{background:var(--bad)}
+.modal{position:fixed;inset:0;background:#0008;display:none;align-items:center;justify-content:center;z-index:15;padding:12px}
+.modal>div{background:var(--card);border-radius:12px;padding:14px;width:min(560px,100%);max-height:85vh;display:flex;flex-direction:column}
+.modal .list{overflow:auto;flex:1;border:1px solid var(--line);border-radius:8px;margin:8px 0}
+.modal .list div{padding:7px 10px;border-bottom:1px solid var(--line);cursor:pointer}.modal .list div:hover{background:var(--bg)}
+.badge{background:var(--bad);color:#fff;border-radius:9px;padding:0 6px;font-size:11px;margin-left:4px}
+</style>
+</head>
+<body>
+<header><h1>☁️ MEGA</h1>
+<nav id="nav"></nav></header>
+<main id="main"></main>
+<div id="toast"></div>
+<div class="modal" id="picker"><div>
+  <b id="pk-title">Scegli</b><div class="mut" id="pk-path" style="word-break:break-all"></div>
+  <div class="list" id="pk-list"></div>
+  <div class="row"><button class="g" id="pk-new">＋ Nuova cartella</button><span class="grow"></span>
+  <button class="g" id="pk-cancel">Annulla</button><button class="b" id="pk-ok">Scegli questa cartella</button></div>
+</div></div>
+
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=n=>{if(n==null)return'';const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1024&&i<4){n/=1024;i++}return n.toFixed(i?1:0)+' '+u[i]};
+const when=t=>t?new Date(t*1000).toLocaleString('it-IT'):'—';
+async function api(path,body){
+  const o=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)};
+  const r=await fetch('api/'+path,o);let j={};try{j=await r.json()}catch(e){}
+  if(!r.ok)throw new Error(j.error||('Errore '+r.status));return j;
+}
+let tt;function toast(m,err){const t=$('#toast');t.textContent=m;t.className=err?'err':'';t.style.display='block';clearTimeout(tt);tt=setTimeout(()=>t.style.display='none',err?7000:3000)}
+async function safe(fn){try{return await fn()}catch(e){toast(e.message,true)}}
+
+/* ---------- picker locale ---------- */
+let pkRes,pkMode,pkCur='';
+function pick(title,mode,start){return new Promise(res=>{
+  pkRes=res;pkMode=mode;$('#pk-title').textContent=title;$('#pk-ok').textContent=mode==='any'?'Carica questa cartella':'Scegli questa cartella';
+  $('#picker').style.display='flex';pkLoad(start||localStorage.getItem('lastdir')||'')})}
+async function pkLoad(path){
+  try{
+    const d=await api('local/list?path='+encodeURIComponent(path)+(pkMode==='any'?'&files=1':''));
+    pkCur=d.path;$('#pk-path').textContent=d.path||'(radici)';
+    let h='';if(d.path)h+=`<div data-p="${esc(d.parent)}" data-t="folder">⬆️ ..</div>`;
+    h+=d.items.map(i=>`<div data-p="${esc(i.path)}" data-t="${i.type}">${i.type==='folder'?'📁':'📄'} ${esc(i.name)}${i.size!=null?' <span class=mut>'+fmt(i.size)+'</span>':''}</div>`).join('');
+    $('#pk-list').innerHTML=h||'<div class=mut>Vuota</div>';
+    $('#pk-ok').disabled=!d.path;$('#pk-new').disabled=!d.path;
+  }catch(e){toast(e.message,true);if(path)pkLoad('')}
+}
+$('#pk-list').onclick=e=>{const d=e.target.closest('div[data-p]');if(!d)return;
+  if(d.dataset.t==='folder')pkLoad(d.dataset.p);else closePk(d.dataset.p)};
+$('#pk-new').onclick=async()=>{const n=prompt('Nome della nuova cartella');if(!n)return;
+  await safe(async()=>{await api('local/mkdir',{path:pkCur+'/'+n});pkLoad(pkCur)})};
+$('#pk-cancel').onclick=()=>closePk(null);
+$('#pk-ok').onclick=()=>closePk(pkCur);
+function closePk(v){$('#picker').style.display='none';if(v)localStorage.setItem('lastdir',v.replace(/\/[^/]*$/,'')||v);const r=pkRes;pkRes=null;r&&r(v)}
+
+/* ---------- schede ---------- */
+const tabs={browse:'Sfoglia',backup:'Backup',sync:'Sincronizza',jobs:'Attività',settings:'Impostazioni'};
+let cur='browse',S=null,rpath='';
+function nav(){$('#nav').innerHTML=Object.entries(tabs).map(([k,v])=>`<button data-k="${k}" class="${k===cur?'on':''}">${v}${k==='jobs'&&running?'<span class=badge>'+running+'</span>':''}</button>`).join('')}
+$('#nav').onclick=e=>{const k=e.target.dataset.k;if(k)go(k)};
+async function go(k){cur=k;nav();$('#main').onclick=null;S=await safe(()=>api('settings'));({browse:vBrowse,backup:vBackup,sync:vSync,jobs:vJobs,settings:vSettings})[k]()}
+
+/* ---------- Sfoglia ---------- */
+async function vBrowse(refresh){
+  if(S&&!S.email){$('#main').innerHTML='<div class=card>Configura prima l’account nelle <a class=l onclick="go(\'settings\')">Impostazioni</a>.</div>';return}
+  $('#main').innerHTML='<div class=card>Caricamento…</div>';
+  const [d,st]=await Promise.all([safe(()=>api('remote/list?path='+encodeURIComponent(rpath)+(refresh?'&refresh=1':''))),safe(()=>api('storage'))]);
+  if(!d){$('#main').innerHTML='<div class=card>Impossibile leggere MEGA. Controlla le Impostazioni.</div>';return}
+  const parts=d.path?d.path.split('/'):[];let acc='';
+  const crumb=['<a data-p="">☁️ MEGA</a>',...parts.map(p=>{acc+=(acc?'/':'')+p;return`<a data-p="${esc(acc)}">${esc(p)}</a>`})].join(' / ');
+  const pct=st?Math.round(st.used*100/st.total):0;
+  $('#main').innerHTML=`<div class=card>${st?`<div class=row><span class=grow>Spazio: ${fmt(st.used)} / ${fmt(st.total)}</span><span class=mut>${pct}%</span></div><div class=bar><i style="width:${pct}%"></i></div>`:''}</div>
+  <div class=card><div class=crumb id=crumb>${crumb}</div>
+  <div class=row style="margin-bottom:8px"><button class=g id=b-up>⬆️ Carica da Home Assistant</button><button class=g id=b-mk>＋ Cartella</button><button class=g id=b-dl>⬇️ Scarica questa cartella</button><button class=g id=b-rf>🔄</button></div>
+  <table><tr><th>Nome</th><th class=r>Dimensione</th><th class=r>Modificato</th><th></th></tr>
+  ${d.items.map((i,n)=>`<tr><td class=n>${i.type==='folder'?`📁 <a class=l data-open="${n}">${esc(i.name)}</a>`:'📄 '+esc(i.name)}</td><td class="r mut">${fmt(i.size)}</td><td class="r mut">${when(i.ts)}</td>
+  <td class=r><button class=g data-a=dl data-n=${n} title=Scarica>⬇️</button> <button class=g data-a=ln data-n=${n} title="Link pubblico">🔗</button> <button class=g data-a=rn data-n=${n} title=Rinomina>✏️</button> <button class="g d" data-a=rm data-n=${n} title=Elimina>🗑️</button></td></tr>`).join('')||'<tr><td colspan=4 class=mut>Cartella vuota</td></tr>'}</table></div>`;
+  $('#crumb').onclick=e=>{if(e.target.dataset.p!==undefined){rpath=e.target.dataset.p;vBrowse()}};
+  $('#b-rf').onclick=()=>vBrowse(true);
+  $('#b-mk').onclick=()=>safe(async()=>{const n=prompt('Nome della nuova cartella');if(!n)return;await api('remote/mkdir',{path:(rpath?rpath+'/':'')+n});vBrowse(true)});
+  $('#b-dl').onclick=()=>download(rpath);
+  $('#b-up').onclick=()=>safe(async()=>{const p=await pick('Scegli il file o la cartella da caricare','any');if(!p)return;await api('upload',{local_path:p,remote_dir:rpath});toast('Caricamento avviato (vedi Attività)');poll()});
+  $('#main').onclick=async e=>{
+    const o=e.target.closest('[data-open]');if(o){rpath=d.items[o.dataset.open].path;return vBrowse()}
+    const b=e.target.closest('button[data-a]');if(!b)return;const it=d.items[b.dataset.n];
+    if(b.dataset.a==='dl')download(it.path);
+    if(b.dataset.a==='ln')safe(async()=>{const r=await api('remote/link',{path:it.path});prompt('Link pubblico (copialo):',r.url)});
+    if(b.dataset.a==='rn')safe(async()=>{const n=prompt('Nuovo nome',it.name);if(!n||n===it.name)return;await api('remote/rename',{path:it.path,new_name:n});vBrowse(true)});
+    if(b.dataset.a==='rm')safe(async()=>{if(!confirm('Spostare "'+it.name+'" nel cestino di MEGA?'))return;await api('remote/delete',{path:it.path});vBrowse(true)});
+  };
+}
+function download(path){return safe(async()=>{const p=await pick('Scegli la cartella di destinazione','dir');if(!p)return;await api('download',{remote_path:path,local_dir:p});toast('Download avviato (vedi Attività)');poll()})}
+
+/* ---------- Backup ---------- */
+async function vBackup(){
+  const b=S.backup;const l=await safe(()=>api('backup/list'))||{local:[],remote:[]};
+  $('#main').innerHTML=`<div class=card><h2>Backup automatici su MEGA</h2>
+  <p class=mut>Carica su MEGA gli archivi .tar creati da Home Assistant (Impostazioni → Sistema → Backup) e ne tiene solo gli ultimi N.</p>
+  <label><input type=checkbox id=b-en ${b.enabled?'checked':''}> Abilita caricamento automatico</label>
+  <label>Cartella dei backup locali</label><div class=row><input type=text id=b-src value="${esc(b.source_dir)}" class=grow><button class=g id=b-pk>Scegli…</button></div>
+  <label>Cartella su MEGA</label><input type=text id=b-rem value="${esc(b.remote_folder)}">
+  <div class=row><div><label>Controlla ogni (ore)</label><input type=number id=b-int min=1 value="${b.interval_hours}" style="width:110px"></div>
+  <div><label>Quanti tenerne su MEGA (0 = tutti)</label><input type=number id=b-keep min=0 value="${b.keep}" style="width:110px"></div></div>
+  <div class=row style="margin-top:12px"><button class=b id=b-save>Salva</button><button class=g id=b-run>Esegui ora</button><span class=mut>Ultimo controllo: ${when(S.state.last_backup)}</span></div></div>
+  <div class=card><h2>Su MEGA (${l.remote.length})</h2>${tbl(l.remote)}</div>
+  <div class=card><h2>In Home Assistant (${l.local.length})</h2>${tbl(l.local)}</div>`;
+  $('#b-pk').onclick=async()=>{const p=await pick('Cartella dei backup locali','dir','/backup');if(p)$('#b-src').value=p};
+  const read=()=>({enabled:$('#b-en').checked,source_dir:$('#b-src').value,remote_folder:$('#b-rem').value,interval_hours:+$('#b-int').value,keep:+$('#b-keep').value});
+  $('#b-save').onclick=()=>safe(async()=>{S=await api('settings',{backup:read()});toast('Salvato')});
+  $('#b-run').onclick=()=>safe(async()=>{S=await api('settings',{backup:read()});await api('backup/run',{});toast('Backup avviato (vedi Attività)');poll()});
+}
+const tbl=a=>a.length?`<table>${a.map(x=>`<tr><td class=n>${esc(x.name)}</td><td class="r mut">${fmt(x.size)}</td><td class="r mut">${when(x.ts)}</td></tr>`).join('')}</table>`:'<span class=mut>Nessun backup</span>';
+
+/* ---------- Sincronizza ---------- */
+async function vSync(){
+  const T=S.sync;
+  $('#main').innerHTML=`<div class=card><h2>Sincronizzazioni</h2>
+  <p class=mut>Copia solo i file mancanti o di dimensione diversa; non cancella mai nulla. <b>MEGA → Home Assistant</b> scarica il contenuto della cartella MEGA; <b>Home Assistant → MEGA</b> carica il contenuto della cartella locale.</p>
+  <button class=b id=s-add>＋ Nuova sincronizzazione</button></div>
+  ${T.map((t,i)=>`<div class=card data-i=${i}><div class=row><input type=text data-f=name value="${esc(t.name)}" class=grow><label style="margin:0"><input type=checkbox data-f=enabled ${t.enabled?'checked':''}> attiva</label></div>
+  <div class=row><div><label>Direzione</label><select data-f=mode><option value=down ${t.mode==='down'?'selected':''}>MEGA → Home Assistant</option><option value=up ${t.mode==='up'?'selected':''}>Home Assistant → MEGA</option></select></div>
+  <div><label>Ogni (minuti, 0 = solo manuale)</label><input type=number data-f=interval_min min=0 value="${t.interval_min}" style="width:120px"></div></div>
+  <label>Cartella su MEGA</label><input type=text data-f=remote value="${esc(t.remote)}" placeholder="vuoto = tutto l'account">
+  <label>Cartella locale</label><div class=row><input type=text data-f=local value="${esc(t.local)}" class=grow><button class=g data-a=pk>Scegli…</button></div>
+  <div class=row style="margin-top:10px"><button class=b data-a=save>Salva</button><button class=g data-a=run>Esegui ora</button><button class="g d" data-a=del>Elimina</button><span class=mut>Ultima: ${when(S.state['sync_'+t.id])}</span></div></div>`).join('')}`;
+  const collect=()=>[...document.querySelectorAll('[data-i]')].map((c,i)=>{const o={id:T[i].id};c.querySelectorAll('[data-f]').forEach(f=>o[f.dataset.f]=f.type==='checkbox'?f.checked:f.type==='number'?+f.value:f.value);return o});
+  $('#s-add').onclick=()=>safe(async()=>{const a=collect();a.push({name:'Nuova sincronizzazione',mode:'down',remote:'',local:'/media',interval_min:0,enabled:false});S=await api('settings',{sync:a});vSync()});
+  $('#main').onclick=e=>{const b=e.target.closest('button[data-a]');if(!b)return;const c=b.closest('[data-i]'),i=+c.dataset.i;
+    if(b.dataset.a==='pk')return safe(async()=>{const p=await pick('Cartella locale','dir',c.querySelector('[data-f=local]').value);if(p)c.querySelector('[data-f=local]').value=p});
+    if(b.dataset.a==='save')return safe(async()=>{S=await api('settings',{sync:collect()});toast('Salvato')});
+    if(b.dataset.a==='run')return safe(async()=>{S=await api('settings',{sync:collect()});await api('sync/run',{id:T[i].id});toast('Sincronizzazione avviata');poll()});
+    if(b.dataset.a==='del')return safe(async()=>{if(!confirm('Eliminare questa sincronizzazione? (i file non vengono toccati)'))return;const a=collect();a.splice(i,1);S=await api('settings',{sync:a});vSync()});
+  };
+}
+
+/* ---------- Attività ---------- */
+let running=0,pt=null;
+async function poll(){
+  const d=await api('jobs').catch(()=>null);if(!d)return;
+  running=d.jobs.filter(j=>j.status==='running'||j.status==='queued').length;nav();
+  if(cur==='jobs')drawJobs(d.jobs);
+  clearTimeout(pt);pt=setTimeout(poll,running||cur==='jobs'?2000:15000);
+}
+function drawJobs(J){
+  const box=$('#jobs');if(!box)return;const open=new Set([...document.querySelectorAll('details[open]')].map(x=>x.dataset.id));
+  box.innerHTML=J.map(j=>{const pct=j.files_total?Math.round(j.files_done*100/j.files_total):0;
+    return`<div class=card><div class=row><b class=grow>${esc(j.title)}</b><span class="tag ${j.status}">${{queued:'in coda',running:'in corso',done:'finito',error:'errore',cancelled:'annullato'}[j.status]}</span>${j.status==='running'||j.status==='queued'?`<button class="g d" data-c=${j.id}>Annulla</button>`:''}</div>
+    <div class=mut>${when(j.started||j.created)} · ${j.files_done}/${j.files_total} file · ${fmt(j.bytes_done)}</div>
+    ${j.status==='running'?`<div class=bar style="margin:6px 0"><i style="width:${pct}%"></i></div><div class=mut>${esc(j.current)} ${j.current?j.current_pct+'%':''}</div>`:''}
+    <details data-id=${j.id} ${open.has(j.id)||j.status==='error'?'open':''}><summary class=mut>Dettagli</summary><pre>${esc(j.log.join('\n'))}</pre></details></div>`}).join('')||'<div class="card mut">Nessuna attività.</div>';
+}
+function vJobs(){$('#main').innerHTML='<div id=jobs></div>';
+  $('#main').onclick=e=>{const c=e.target.dataset.c;if(c)safe(async()=>{await api('jobs/'+c+'/cancel',{});poll()})};poll()}
+
+/* ---------- Impostazioni ---------- */
+function vSettings(){
+  $('#main').innerHTML=`<div class=card><h2>Account MEGA</h2>
+  <label>Email</label><input type=email id=e-mail value="${esc(S.email)}" autocomplete=off>
+  <label>Password ${S.has_password?'<span class=mut>(salvata — lascia vuoto per non cambiarla)</span>':''}</label><input type=password id=e-pw autocomplete=new-password>
+  <div class=row style="margin-top:12px"><button class=b id=e-save>Salva</button><button class=g id=e-test>Prova il login</button></div>
+  <p class=mut>Le credenziali sono salvate solo nei dati privati di questo add-on. Gli account con autenticazione a due fattori non sono supportati.</p></div>
+  <div class=card><h2>Cartelle accessibili</h2><p class=mut>L’add-on può leggere e scrivere solo in: ${S.allowed_roots.map(r=>'<code>'+esc(r)+'</code>').join(', ')}.</p></div>`;
+  const body=()=>({email:$('#e-mail').value,password:$('#e-pw').value});
+  $('#e-save').onclick=()=>safe(async()=>{S=await api('settings',body());$('#e-pw').value='';toast('Salvato')});
+  $('#e-test').onclick=()=>safe(async()=>{toast('Provo il login…');const r=await api('login/test',body());toast('Login riuscito — spazio usato '+fmt(r.storage.used)+' di '+fmt(r.storage.total))});
+}
+go('browse');poll();
+</script>
+</body>
+</html>
