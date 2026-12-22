@@ -8,6 +8,7 @@ import threading
 import time
 from typing import Any, Callable, Iterator
 
+from i18n import t
 from megalib import Mega
 from megalib.errors import RequestError
 
@@ -41,6 +42,50 @@ def safe_name(name: str) -> str:
     return name
 
 
+def load_tree(m: Mega) -> tuple[dict[str, dict], list[dict]]:
+    """Like Mega.get_files(), but reports the nodes it cannot decode.
+
+    mega.py silently drops every node whose attributes it cannot decrypt, so a
+    whole folder can vanish without any message.  Here such nodes are either
+    kept with a placeholder name (when their key is known, so they stay
+    navigable) or listed in `dropped` with the reason.
+    """
+    raw = m._api_request({"a": "f", "c": 1, "r": 1})
+    shared: dict = {}
+    m._init_shared_keys(raw, shared)
+    tree: dict[str, dict] = {}
+    dropped: list[dict] = []
+    for f in raw["f"]:
+        info = {
+            "handle": f.get("h"),
+            "parent": f.get("p"),
+            "type": "folder" if f.get("t") == FOLDER else "file",
+            "size": f.get("s"),
+            "ts": f.get("ts"),
+        }
+        had_key = bool(f.get("k"))
+        try:
+            node = m._process_file(f, shared)
+        except Exception as err:  # noqa: BLE001
+            dropped.append({**info, "reason": f"error: {type(err).__name__}"})
+            continue
+        attrs = node.get("a")
+        if isinstance(attrs, dict) and attrs:
+            tree[f["h"]] = node
+        elif f.get("t") not in (FILE, FOLDER):
+            continue
+        elif attrs is False and had_key and node.get("k") is not None and not isinstance(node.get("k"), str):
+            # key known, name not decodable: keep it reachable
+            node["a"] = {"n": f"\U0001f512 {f['h']}"}
+            node["unreadable"] = True
+            tree[f["h"]] = node
+            dropped.append({**info, "reason": "name_unreadable"})
+        else:
+            reason = "no_key" if isinstance(attrs, str) else "no_access"
+            dropped.append({**info, "reason": reason})
+    return tree, dropped
+
+
 class MegaSession:
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -49,6 +94,7 @@ class MegaSession:
         self._password = ""
         self._tree: dict[str, dict] | None = None
         self._tree_time = 0.0
+        self._dropped: list[dict] = []
 
     # ------------------------------------------------------------------ auth
     def configure(self, email: str, password: str) -> None:
@@ -64,7 +110,7 @@ class MegaSession:
     def login(self) -> None:
         with self._lock:
             if not self.configured():
-                raise MegaAuthError("Account MEGA non configurato")
+                raise MegaAuthError(t("no_account"))
             try:
                 m = Mega()
                 m.login(self._email, self._password)
@@ -72,11 +118,9 @@ class MegaSession:
                 self._tree = None
             except RequestError as err:
                 if err.code == -26:
-                    raise MegaAuthError(
-                        "Autenticazione a due fattori non supportata: usa un account senza 2FA"
-                    ) from err
+                    raise MegaAuthError(t("mfa")) from err
                 if err.code in (-9, -15):
-                    raise MegaAuthError("Email o password non valide") from err
+                    raise MegaAuthError(t("bad_creds")) from err
                 raise MegaError(str(err)) from err
             except Exception as err:  # noqa: BLE001
                 log.exception("MEGA login failed")
@@ -115,9 +159,18 @@ class MegaSession:
                 or self._tree is None
                 or time.monotonic() - self._tree_time > TREE_TTL
             ):
-                self._tree = self.call(lambda m: m.get_files())
+                self._tree, self._dropped = self.call(load_tree)
                 self._tree_time = time.monotonic()
+                if self._dropped:
+                    counts: dict[str, int] = {}
+                    for d in self._dropped:
+                        counts[d["reason"]] = counts.get(d["reason"], 0) + 1
+                    log.warning("MEGA nodes that could not be decoded: %s", counts)
             return self._tree
+
+    def dropped(self) -> list[dict]:
+        self.tree()
+        return list(self._dropped)
 
     def root_id(self) -> str:
         self.tree()
@@ -142,7 +195,7 @@ class MegaSession:
                     nxt = (h, d)
                     break
             if nxt is None:
-                raise NotFound(f"Non trovato su MEGA: {path}")
+                raise NotFound(t("not_found_mega", path=path))
             node = nxt
             parent = nxt[0]
         return node

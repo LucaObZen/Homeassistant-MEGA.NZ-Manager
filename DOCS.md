@@ -1,13 +1,15 @@
 # MEGA Manager
 
-Interfaccia web (nel menu laterale di Home Assistant) per usare MEGA.nz:
+Web interface (in the Home Assistant sidebar) to use MEGA.nz:
 
-- **Sfoglia**: esplora le cartelle di MEGA, scarica file o cartelle intere, carica file/cartelle da Home Assistant, crea/rinomina/elimina, link pubblici.
-- **Backup**: carica su MEGA i backup `.tar` di Home Assistant con controllo periodico e rotazione (tiene gli ultimi N).
-- **Sincronizza**: copia automatica MEGA → Home Assistant oppure Home Assistant → MEGA (solo file mancanti, non cancella mai).
-- **Attività**: avanzamento, log e annullamento.
-- **Impostazioni**: email e password MEGA, prova del login.
+- **Browse**: explore MEGA, download files or whole folders, upload files/folders from Home Assistant, create/rename/delete, public links.
+- **Backup**: upload Home Assistant `.tar` backups to MEGA with periodic checks and rotation (keeps the latest N).
+- **Sync**: automatic MEGA → Home Assistant or Home Assistant → MEGA copy (only missing files, never deletes).
+- **Activity**: progress, log and cancel.
+- **Settings**: MEGA email and password, login test.
 
-Cartelle accessibili: `/media`, `/share`, `/backup`.
+The interface language follows the Home Assistant language (English and Italian; other languages fall back to English).
 
-Note: libreria MEGA non ufficiale (mega.py); niente autenticazione a due fattori; la password è salvata in chiaro nei dati privati dell'add-on.
+Accessible folders: `/media`, `/share`, `/backup`.
+
+Notes: unofficial MEGA library (mega.py); no two-factor authentication; the password is stored in plain text in the app's private data.

@@ -7,6 +7,8 @@ import os
 import threading
 import time
 import uuid
+
+from i18n import t
 from typing import Any, Callable
 
 DATA_DIR = os.environ.get("MEGA_DATA_DIR", "/data")
@@ -77,6 +79,7 @@ class Job:
         self.id = uuid.uuid4().hex[:8]
         self.kind = kind
         self.title = title
+        self.key = title
         self.status = "queued"  # queued|running|done|error|cancelled
         self.created = time.time()
         self.started: float | None = None
@@ -124,8 +127,11 @@ class JobRunner:
         self._cv = threading.Condition()
         threading.Thread(target=self._loop, daemon=True, name="jobs").start()
 
-    def submit(self, kind: str, title: str, func: Callable[[Job], None]) -> Job:
+    def submit(
+        self, kind: str, title: str, func: Callable[[Job], None], key: str | None = None
+    ) -> Job:
         job = Job(kind, title)
+        job.key = key or title
         with self._cv:
             self._jobs[job.id] = job
             self._order.append(job.id)
@@ -137,9 +143,9 @@ class JobRunner:
             self._cv.notify()
         return job
 
-    def has_active(self, kind: str, title: str) -> bool:
+    def has_active(self, kind: str, key: str) -> bool:
         return any(
-            j.kind == kind and j.title == title and j.status in ("queued", "running")
+            j.kind == kind and j.key == key and j.status in ("queued", "running")
             for j in self._jobs.values()
         )
 
@@ -171,7 +177,7 @@ class JobRunner:
                 job.status = "cancelled" if job.cancel_requested else "done"
             except InterruptedError:
                 job.status = "cancelled"
-                job.say("Annullato")
+                job.say(t("cancelled"))
             except Exception as err:  # noqa: BLE001
                 job.status = "error"
                 job.say(f"ERRORE: {err}")

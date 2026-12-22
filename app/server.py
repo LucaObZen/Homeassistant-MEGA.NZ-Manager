@@ -11,7 +11,9 @@ from typing import Any
 
 from flask import Flask, jsonify, request, send_from_directory
 
+import i18n
 import store
+from i18n import t
 import tasks
 from mega_session import FILE, FOLDER, MegaAuthError, MegaError, MegaSession, NotFound
 
@@ -36,6 +38,7 @@ reload_session()
 
 @app.before_request
 def only_ingress():
+    i18n.set_hint(request.headers.get("Accept-Language"))
     if os.environ.get("MEGA_DEV") == "1":
         return None
     if request.remote_addr not in INGRESS_IPS:
@@ -67,6 +70,11 @@ def _mega_error(err):
 def _other(err):
     log.exception("unhandled error")
     return jsonify(error=f"{type(err).__name__}: {err}"), 500
+
+
+@app.get("/api/i18n")
+def api_i18n():
+    return jsonify(lang=i18n.lang(), strings=i18n.ui_strings())
 
 
 # ----------------------------------------------------------------------- pages
@@ -115,18 +123,18 @@ def post_settings():
         new["backup"] = b
     if "sync" in body:
         clean = []
-        for t in body["sync"]:
-            mode = "up" if t.get("mode") == "up" else "down"
-            tasks.safe_local(t.get("local") or "")
+        for tk in body["sync"]:
+            mode = "up" if tk.get("mode") == "up" else "down"
+            tasks.safe_local(tk.get("local") or "")
             clean.append(
                 {
-                    "id": t.get("id") or uuid.uuid4().hex[:8],
-                    "name": str(t.get("name") or "Sincronizzazione"),
+                    "id": tk.get("id") or uuid.uuid4().hex[:8],
+                    "name": str(tk.get("name") or t("sync_name_default")),
                     "mode": mode,
-                    "remote": str(t.get("remote") or ""),
-                    "local": str(t.get("local")),
-                    "interval_min": max(0, int(t.get("interval_min") or 0)),
-                    "enabled": bool(t.get("enabled")),
+                    "remote": str(tk.get("remote") or ""),
+                    "local": str(tk.get("local")),
+                    "interval_min": max(0, int(tk.get("interval_min") or 0)),
+                    "enabled": bool(tk.get("enabled")),
                 }
             )
         new["sync"] = clean
@@ -159,9 +167,10 @@ def remote_list():
         session.tree(force=True)
     handle, node = session.resolve(path)
     if node["t"] == FILE:
-        raise NotFound("Non è una cartella")
+        raise NotFound(t("not_folder"))
     items = []
     base = "/".join(p for p in path.split("/") if p)
+    hidden = [x for x in session.dropped() if x["parent"] == handle and x["reason"] != "name_unreadable"]
     for h, d in session.children(handle):
         name = d["a"].get("n", "")
         items.append(
@@ -171,9 +180,20 @@ def remote_list():
                 "type": "folder" if d["t"] == FOLDER else "file",
                 "size": int(d.get("s", 0)) if d["t"] == FILE else None,
                 "ts": d.get("ts"),
+                "locked": bool(d.get("unreadable")),
             }
         )
-    return jsonify(path=base, items=items)
+    return jsonify(path=base, items=items, hidden=hidden)
+
+
+@app.get("/api/diagnostics")
+def api_diagnostics():
+    session.tree(force=True)
+    dropped = session.dropped()
+    counts: dict[str, int] = {}
+    for d in dropped:
+        counts[d["reason"]] = counts.get(d["reason"], 0) + 1
+    return jsonify(counts=counts, nodes=dropped)
 
 
 @app.post("/api/remote/mkdir")
@@ -187,7 +207,7 @@ def remote_delete():
     body = request.get_json(force=True) or {}
     handle, node = session.resolve(body.get("path", ""))
     if node["t"] not in (FILE, FOLDER):
-        raise NotFound("Non eliminabile")
+        raise NotFound(t("not_deletable"))
     if body.get("permanent"):
         session.destroy(handle)
     else:
@@ -200,7 +220,7 @@ def remote_rename():
     body = request.get_json(force=True) or {}
     new = str(body.get("new_name") or "").strip()
     if not new or "/" in new:
-        return jsonify(error="Nome non valido"), 400
+        return jsonify(error=t("bad_name")), 400
     handle, node = session.resolve(body.get("path", ""))
     session.rename(handle, node, new)
     return jsonify(ok=True)
@@ -255,7 +275,7 @@ def local_mkdir():
 # ------------------------------------------------------------------------ jobs
 def _need_account():
     if not session.configured():
-        raise MegaAuthError("Configura prima l'account MEGA nelle Impostazioni")
+        raise MegaAuthError(t("no_account"))
 
 
 @app.post("/api/download")
@@ -265,7 +285,9 @@ def api_download():
     remote, local = body.get("remote_path", ""), body.get("local_dir", "")
     tasks.safe_local(local)
     job = runner.submit(
-        "download", f"Scarica {remote or '/'}", lambda j: tasks.download(session, j, remote, local)
+        "download",
+        t("job_download", remote=remote or "/"),
+        lambda j: tasks.download(session, j, remote, local),
     )
     return jsonify(job=job.id)
 
@@ -278,7 +300,7 @@ def api_upload():
     tasks.safe_local(local, must_exist=True)
     job = runner.submit(
         "upload",
-        f"Carica {os.path.basename(local)}",
+        t("job_upload", name=os.path.basename(local)),
         lambda j: tasks.upload(session, j, local, remote),
     )
     return jsonify(job=job.id)
@@ -286,18 +308,25 @@ def api_upload():
 
 def start_backup() -> store.Job | None:
     cfg = store.load_settings()["backup"]
-    if runner.has_active("backup", "Backup su MEGA"):
+    if runner.has_active("backup", "backup"):
         return None
     store.update_state("last_backup", time.time())
-    return runner.submit("backup", "Backup su MEGA", lambda j: tasks.run_backup(session, j, cfg))
+    return runner.submit(
+        "backup", t("job_backup"), lambda j: tasks.run_backup(session, j, cfg), key="backup"
+    )
 
 
 def start_sync(task: dict[str, Any]) -> store.Job | None:
-    title = f"Sync: {task['name']}"
-    if runner.has_active("sync", title):
+    key = f"sync_{task['id']}"
+    if runner.has_active("sync", key):
         return None
-    store.update_state(f"sync_{task['id']}", time.time())
-    return runner.submit("sync", title, lambda j: tasks.run_sync(session, j, task))
+    store.update_state(key, time.time())
+    return runner.submit(
+        "sync",
+        t("job_sync", name=task["name"]),
+        lambda j: tasks.run_sync(session, j, task),
+        key=key,
+    )
 
 
 @app.post("/api/backup/run")
@@ -336,11 +365,11 @@ def api_backup_list():
 def api_sync_run():
     _need_account()
     tid = (request.get_json(force=True) or {}).get("id")
-    for t in store.load_settings()["sync"]:
-        if t["id"] == tid:
-            job = start_sync(t)
+    for task in store.load_settings()["sync"]:
+        if task["id"] == tid:
+            job = start_sync(task)
             return jsonify(job=job.id if job else None)
-    raise NotFound("Sincronizzazione sconosciuta")
+    raise NotFound(t("unknown_sync"))
 
 
 @app.get("/api/jobs")
@@ -365,13 +394,13 @@ def scheduler_loop() -> None:
                 b = s["backup"]
                 if b["enabled"] and now - st.get("last_backup", 0) >= b["interval_hours"] * 3600:
                     start_backup()
-                for t in s["sync"]:
+                for task in s["sync"]:
                     if (
-                        t["enabled"]
-                        and t["interval_min"] > 0
-                        and now - st.get(f"sync_{t['id']}", 0) >= t["interval_min"] * 60
+                        task["enabled"]
+                        and task["interval_min"] > 0
+                        and now - st.get(f"sync_{task['id']}", 0) >= task["interval_min"] * 60
                     ):
-                        start_sync(t)
+                        start_sync(task)
         except Exception:  # noqa: BLE001
             log.exception("scheduler error")
         time.sleep(30)

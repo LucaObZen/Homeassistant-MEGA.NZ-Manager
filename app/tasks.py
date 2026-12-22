@@ -6,6 +6,7 @@ import os
 import time
 from typing import Any
 
+from i18n import t
 from mega_session import FILE, FOLDER, MegaSession, NotFound, safe_name, split_path
 from store import Job
 
@@ -20,15 +21,15 @@ class PathError(Exception):
 def safe_local(path: str, *, must_exist: bool = False) -> str:
     """Resolve `path` and make sure it lives under one of the allowed roots."""
     if not path or not path.startswith("/"):
-        raise PathError("Il percorso locale deve essere assoluto (es. /media/ssd2t/mega)")
+        raise PathError(t("path_abs"))
     real = os.path.realpath(path)
     for root in ALLOWED_ROOTS:
         root_real = os.path.realpath(root)
         if real == root_real or real.startswith(root_real + os.sep):
             if must_exist and not os.path.exists(real):
-                raise PathError(f"Percorso inesistente: {path}")
+                raise PathError(t("path_missing", path=path))
             return real
-    raise PathError(f"Percorso non consentito: {path} (ammessi: {', '.join(ALLOWED_ROOTS)})")
+    raise PathError(t("path_denied", path=path, roots=", ".join(ALLOWED_ROOTS)))
 
 
 def _progress(job: Job, name: str):
@@ -64,7 +65,7 @@ def download(s: MegaSession, job: Job, remote_path: str, local_dir: str) -> None
         overwrite = False
         os.makedirs(base, exist_ok=True)
     job.files_total = len(files)
-    job.say(f"{len(files)} file da scaricare in {base}")
+    job.say(t("dl_n", n=len(files), base=base))
     for rel, h, n in files:
         if job.cancelled():
             raise InterruptedError
@@ -73,7 +74,7 @@ def download(s: MegaSession, job: Job, remote_path: str, local_dir: str) -> None
         dest = os.path.join(dest_dir, parts[-1])
         size = int(n.get("s", 0))
         if not overwrite and _same_size(dest, size):
-            job.say(f"già presente: {rel}")
+            job.say(t("already", rel=rel))
         else:
             cb = _progress(job, rel)
             try:
@@ -81,12 +82,12 @@ def download(s: MegaSession, job: Job, remote_path: str, local_dir: str) -> None
             except InterruptedError:
                 raise
             except Exception as err:  # noqa: BLE001
-                job.say(f"ERRORE {rel}: {err}")
+                job.say(t("error_file", rel=rel, err=err))
                 continue
             job.bytes_done += size
         job.files_done += 1
     job.current = ""
-    job.say("Download completato")
+    job.say(t("dl_done"))
 
 
 # ----------------------------------------------------------------------- upload
@@ -113,7 +114,7 @@ def upload(
         remote_base = "/".join(split_path(remote_dir))
     files = _local_files(local_path)
     job.files_total = len(files)
-    job.say(f"{len(files)} file da caricare in MEGA:/{remote_base}")
+    job.say(t("ul_n", n=len(files), base=remote_base))
     s.tree(force=True)
     for rel, full in files:
         if job.cancelled():
@@ -127,7 +128,7 @@ def upload(
         existing = _remote_lookup(s, rdir, name)
         size = os.path.getsize(full)
         if existing is not None and int(existing.get("s", -1)) == size:
-            job.say(f"già presente: {rel}")
+            job.say(t("already", rel=rel))
         else:
             cb = _progress(job, rel)
             try:
@@ -135,12 +136,12 @@ def upload(
             except InterruptedError:
                 raise
             except Exception as err:  # noqa: BLE001
-                job.say(f"ERRORE {rel}: {err}")
+                job.say(t("error_file", rel=rel, err=err))
                 continue
             job.bytes_done += size
         job.files_done += 1
     job.current = ""
-    job.say("Upload completato")
+    job.say(t("ul_done"))
 
 
 def _remote_lookup(s: MegaSession, folder: str, name: str) -> dict | None:
@@ -171,14 +172,14 @@ def run_backup(s: MegaSession, job: Job, cfg: dict[str, Any]) -> None:
     todo = []
     for mtime, p in local:
         if now - mtime < BACKUP_IDLE_SECONDS:
-            job.say(f"salto (ancora in scrittura): {os.path.basename(p)}")
+            job.say(t("skip_writing", name=os.path.basename(p)))
             continue
         ex = _remote_lookup(s, remote, os.path.basename(p))
         if ex is not None and int(ex.get("s", -1)) == os.path.getsize(p):
             continue
         todo.append(p)
     job.files_total = len(todo)
-    job.say(f"{len(todo)} backup nuovi da caricare ({len(local)} locali)")
+    job.say(t("bk_new", n=len(todo), m=len(local)))
     for p in todo:
         if job.cancelled():
             raise InterruptedError
@@ -187,7 +188,7 @@ def run_backup(s: MegaSession, job: Job, cfg: dict[str, Any]) -> None:
         s.upload_file(p, remote, name, progress_cb=cb, cancel_cb=job.cancelled)
         job.bytes_done += os.path.getsize(p)
         job.files_done += 1
-        job.say(f"caricato: {name}")
+        job.say(t("bk_uploaded", name=name))
     job.current = ""
     if keep > 0:
         s.tree(force=True)
@@ -203,8 +204,8 @@ def run_backup(s: MegaSession, job: Job, cfg: dict[str, Any]) -> None:
         archives.sort()
         for _ts, h, name in archives[: max(len(archives) - keep, 0)]:
             s.destroy(h)
-            job.say(f"eliminato su MEGA (oltre {keep}): {name}")
-    job.say("Backup completato")
+            job.say(t("bk_deleted", keep=keep, name=name))
+    job.say(t("bk_done"))
 
 
 # ------------------------------------------------------------------------- sync
@@ -224,10 +225,10 @@ def download_sync(s: MegaSession, job: Job, remote: str, local: str) -> None:
     s.tree(force=True)
     handle, node = s.resolve(remote)
     if node["t"] != FOLDER and node["t"] != 2:
-        raise PathError("La sorgente di una sincronizzazione deve essere una cartella")
+        raise PathError(t("sync_src_folder"))
     files = list(s.walk(handle))
     job.files_total = len(files)
-    job.say(f"{len(files)} file su MEGA, destinazione {base}")
+    job.say(t("sync_n", n=len(files), base=base))
     for rel, h, n in files:
         if job.cancelled():
             raise InterruptedError
@@ -240,12 +241,12 @@ def download_sync(s: MegaSession, job: Job, remote: str, local: str) -> None:
             try:
                 s.download_node(h, n, dest_dir, parts[-1], progress_cb=cb, cancel_cb=job.cancelled)
                 job.bytes_done += size
-                job.say(f"scaricato: {rel}")
+                job.say(t("sync_dl", rel=rel))
             except InterruptedError:
                 raise
             except Exception as err:  # noqa: BLE001
-                job.say(f"ERRORE {rel}: {err}")
+                job.say(t("error_file", rel=rel, err=err))
                 continue
         job.files_done += 1
     job.current = ""
-    job.say("Sincronizzazione completata")
+    job.say(t("sync_done"))
