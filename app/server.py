@@ -15,6 +15,8 @@ import i18n
 import store
 from i18n import t
 import tasks
+import public_links
+from quota import GIB, quota
 from mega_session import FILE, FOLDER, MegaAuthError, MegaError, MegaSession, NotFound
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -30,6 +32,12 @@ INGRESS_IPS = {"172.30.32.2", "127.0.0.1", "::1"}
 def reload_session() -> dict[str, Any]:
     s = store.load_settings()
     session.configure(s["email"], s["password"])
+    lim = s["limits"]
+    quota.configure(
+        lim.get("enabled", True),
+        int(float(lim.get("download_gb", 4.9)) * GIB),
+        int(float(lim.get("upload_gb", 4.9)) * GIB),
+    )
     return s
 
 
@@ -48,6 +56,11 @@ def only_ingress():
 
 @app.errorhandler(tasks.PathError)
 def _path_error(err):
+    return jsonify(error=str(err)), 400
+
+
+@app.errorhandler(public_links.LinkError)
+def _link_error(err):
     return jsonify(error=str(err)), 400
 
 
@@ -121,6 +134,14 @@ def post_settings():
         b["keep"] = max(0, int(b.get("keep") or 0))
         tasks.safe_local(b.get("source_dir") or "/backup")
         new["backup"] = b
+    if "limits" in body:
+        lm = dict(cur["limits"])
+        lm.update(body["limits"])
+        new["limits"] = {
+            "enabled": bool(lm.get("enabled")),
+            "download_gb": min(max(float(lm.get("download_gb") or 4.9), 0.1), 10000),
+            "upload_gb": min(max(float(lm.get("upload_gb") or 4.9), 0.1), 10000),
+        }
     if "sync" in body:
         clean = []
         for tk in body["sync"]:
@@ -306,6 +327,28 @@ def api_upload():
     return jsonify(job=job.id)
 
 
+@app.post("/api/link/info")
+def api_link_info():
+    body = request.get_json(force=True) or {}
+    info = public_links.inspect(str(body.get("url", "")))
+    return jsonify(info=info, quota=quota.snapshot())
+
+
+@app.post("/api/link/download")
+def api_link_download():
+    body = request.get_json(force=True) or {}
+    url, local = str(body.get("url", "")).strip(), body.get("local_dir", "")
+    tasks.safe_local(local)
+    public_links.parse_link(url)  # validate early
+    job = runner.submit(
+        "download",
+        t("job_link", url=url[:80]),
+        lambda j: tasks.download_link(j, url, local),
+        key=url,
+    )
+    return jsonify(job=job.id)
+
+
 def start_backup() -> store.Job | None:
     cfg = store.load_settings()["backup"]
     if runner.has_active("backup", "backup"):
@@ -374,7 +417,7 @@ def api_sync_run():
 
 @app.get("/api/jobs")
 def api_jobs():
-    return jsonify(jobs=runner.list())
+    return jsonify(jobs=runner.list(), quota=quota.snapshot())
 
 
 @app.post("/api/jobs/<job_id>/cancel")

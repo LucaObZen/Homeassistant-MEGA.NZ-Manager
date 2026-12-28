@@ -28,7 +28,7 @@ a.l{color:var(--acc);cursor:pointer;text-decoration:none}.mut{color:var(--mut)}.
 .bar>i{display:block;height:100%;background:var(--acc)}
 .crumb{margin-bottom:10px}.crumb a{color:var(--acc);cursor:pointer}
 .tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;background:var(--line)}
-.tag.running{background:var(--acc);color:var(--accfg)}.tag.done{background:var(--ok);color:#fff}.tag.error{background:var(--bad);color:#fff}
+.tag.waiting{background:#e6a700;color:#000}.tag.running{background:var(--acc);color:var(--accfg)}.tag.done{background:var(--ok);color:#fff}.tag.error{background:var(--bad);color:#fff}
 pre{margin:6px 0 0;padding:8px;background:var(--bg);border-radius:8px;max-height:170px;overflow:auto;font-size:12px;white-space:pre-wrap}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#333;color:#fff;padding:10px 16px;border-radius:10px;display:none;max-width:90%;z-index:20}
 #toast.err{background:var(--bad)}
@@ -90,11 +90,11 @@ $('#pk-ok').onclick=()=>closePk(pkCur);
 function closePk(v){$('#picker').style.display='none';if(v)localStorage.setItem('lastdir',v.replace(/\/[^/]*$/,'')||v);const r=pkRes;pkRes=null;r&&r(v)}
 
 /* ---------- schede ---------- */
-const tabKeys={browse:'tab_browse',backup:'tab_backup',sync:'tab_sync',jobs:'tab_jobs',settings:'tab_settings'};
+const tabKeys={browse:'tab_browse',link:'tab_link',backup:'tab_backup',sync:'tab_sync',jobs:'tab_jobs',settings:'tab_settings'};
 let cur='browse',S=null,rpath='';
 function nav(){$('#nav').innerHTML=Object.entries(tabKeys).map(([k,v])=>`<button data-k="${k}" class="${k===cur?'on':''}">${T(v)}${k==='jobs'&&running?'<span class=badge>'+running+'</span>':''}</button>`).join('')}
 $('#nav').onclick=e=>{const k=e.target.dataset.k;if(k)go(k)};
-async function go(k){cur=k;nav();$('#main').onclick=null;S=await safe(()=>api('settings'));({browse:vBrowse,backup:vBackup,sync:vSync,jobs:vJobs,settings:vSettings})[k]()}
+async function go(k){cur=k;nav();$('#main').onclick=null;S=await safe(()=>api('settings'));({browse:vBrowse,link:vLink,backup:vBackup,sync:vSync,jobs:vJobs,settings:vSettings})[k]()}
 
 /* ---------- Sfoglia ---------- */
 async function vBrowse(refresh){
@@ -127,6 +127,20 @@ async function vBrowse(refresh){
   };
 }
 function download(path){return safe(async()=>{const p=await pick(T('pick_dest'),'dir');if(!p)return;await api('download',{remote_path:path,local_dir:p});toast(T('dl_started'));poll()})}
+
+/* ---------- Link ---------- */
+function vLink(){
+  $('#main').innerHTML=`<div class=card><h2>${T('lk_title')}</h2><p class=mut>${T('lk_desc')}</p>
+  <label>${T('lk_url')}</label><input type=text id=lk-url placeholder="https://mega.nz/file/… · https://mega.nz/folder/…" autocomplete=off>
+  <div class=row style="margin-top:12px"><button class=b id=lk-go>${T('lk_analyze')}</button><button class=g id=lk-dl style="display:none">${T('lk_download')}</button></div>
+  <p id=lk-info class=mut></p></div>`;
+  $('#lk-go').onclick=()=>safe(async()=>{const r=await api('link/info',{url:$('#lk-url').value});const i=r.info,q=r.quota;
+    let m=T('lk_found',{kind:T(i.kind==='file'?'lk_file':'lk_folder'),name:esc(i.name),files:i.files,size:fmt(i.size)});
+    if(q&&q.enabled){const left=Math.max(q.down.limit-q.down.used,0);m+='<br>'+T('lk_remaining',{left:fmt(left)});if(i.size>left)m+='<br>'+T('lk_big')}
+    $('#lk-info').innerHTML=m;$('#lk-dl').style.display=''});
+  $('#lk-url').oninput=()=>{$('#lk-dl').style.display='none';$('#lk-info').textContent=''};
+  $('#lk-dl').onclick=()=>safe(async()=>{const p=await pick(T('pick_dest'),'dir');if(!p)return;await api('link/download',{url:$('#lk-url').value,local_dir:p});toast(T('dl_started'));poll()});
+}
 
 /* ---------- Backup ---------- */
 async function vBackup(){
@@ -171,18 +185,19 @@ async function vSync(){
 }
 
 /* ---------- Attività ---------- */
-let running=0,pt=null;
+let running=0,pt=null,Q=null;
+function usage(q){if(!q)return'';const a={down:fmt(q.down.used),up:fmt(q.up.used)};return q.enabled?T('lim_usage',{...a,dlim:fmt(q.down.limit),ulim:fmt(q.up.limit)}):T('lim_off',a)}
 async function poll(){
   const d=await api('jobs').catch(()=>null);if(!d)return;
-  running=d.jobs.filter(j=>j.status==='running'||j.status==='queued').length;nav();
-  if(cur==='jobs')drawJobs(d.jobs);
+  running=d.jobs.filter(j=>j.status==='running'||j.status==='queued'||j.status==='waiting').length;nav();
+  Q=d.quota;if(cur==='jobs')drawJobs(d.jobs);
   clearTimeout(pt);pt=setTimeout(poll,running||cur==='jobs'?2000:15000);
 }
 function drawJobs(J){
   const box=$('#jobs');if(!box)return;const open=new Set([...document.querySelectorAll('details[open]')].map(x=>x.dataset.id));
-  box.innerHTML=J.map(j=>{const pct=j.files_total?Math.round(j.files_done*100/j.files_total):0;
-    return`<div class=card><div class=row><b class=grow>${esc(j.title)}</b><span class="tag ${j.status}">${T('st_'+j.status)}</span>${j.status==='running'||j.status==='queued'?`<button class="g d" data-c=${j.id}>${T('cancel')}</button>`:''}</div>
-    <div class=mut>${when(j.started||j.created)} · ${T('files_line',{done:j.files_done,total:j.files_total,bytes:fmt(j.bytes_done)})}</div>
+  box.innerHTML='<div class=mut style="margin-bottom:8px">'+esc(usage(Q))+'</div>'+J.map(j=>{const pct=j.files_total?Math.round(j.files_done*100/j.files_total):0;
+    return`<div class=card><div class=row><b class=grow>${esc(j.title)}</b><span class="tag ${j.status}">${T('st_'+j.status)}</span>${j.status==='running'||j.status==='queued'||j.status==='waiting'?`<button class="g d" data-c=${j.id}>${T('cancel')}</button>`:''}</div>
+    <div class=mut>${j.status==='waiting'&&j.resume_at?T('resume_at',{when:when(j.resume_at)})+' · ':''}${when(j.started||j.created)} · ${T('files_line',{done:j.files_done,total:j.files_total,bytes:fmt(j.bytes_done)})}</div>
     ${j.status==='running'?`<div class=bar style="margin:6px 0"><i style="width:${pct}%"></i></div><div class=mut>${esc(j.current)} ${j.current?j.current_pct+'%':''}</div>`:''}
     <details data-id=${j.id} ${open.has(j.id)||j.status==='error'?'open':''}><summary class=mut>${T('details')}</summary><pre>${esc(j.log.join('\n'))}</pre></details></div>`}).join('')||'<div class="card mut">'+T('no_jobs')+'</div>';
 }
@@ -196,9 +211,16 @@ function vSettings(){
   <label>${T('password')} ${S.has_password?'<span class=mut>'+T('pw_saved')+'</span>':''}</label><input type=password id=e-pw autocomplete=new-password>
   <div class=row style="margin-top:12px"><button class=b id=e-save>${T('save')}</button><button class=g id=e-test>${T('test_login')}</button></div>
   <p class=mut>${T('s_note')}</p></div>
+  <div class=card><h2>${T('lim_title')}</h2><p class=mut>${T('lim_desc')}</p>
+  <label><input type=checkbox id=l-en ${S.limits.enabled?'checked':''}> ${T('lim_enable')}</label>
+  <div class=row><div class=grow><label>${T('lim_down')}</label><input type=number step=0.1 min=0.1 id=l-down value="${S.limits.download_gb}"></div>
+  <div class=grow><label>${T('lim_up')}</label><input type=number step=0.1 min=0.1 id=l-up value="${S.limits.upload_gb}"></div></div>
+  <div class=row style="margin-top:12px"><button class=b id=l-save>${T('save')}</button></div><p class=mut id=l-use></p></div>
   <div class=card><h2>${T('s_folders')}</h2><p class=mut>${T('s_folders_desc',{list:S.allowed_roots.map(r=>'<code>'+esc(r)+'</code>').join(', ')})}</p></div>`;
   const body=()=>({email:$('#e-mail').value,password:$('#e-pw').value});
   $('#e-save').onclick=()=>safe(async()=>{S=await api('settings',body());$('#e-pw').value='';toast(T('saved'))});
+  $('#l-save').onclick=()=>safe(async()=>{S=await api('settings',{limits:{enabled:$('#l-en').checked,download_gb:parseFloat($('#l-down').value),upload_gb:parseFloat($('#l-up').value)}});toast(T('saved'));poll()});
+  api('jobs').then(d=>{Q=d.quota;const e=$('#l-use');if(e)e.textContent=usage(Q)}).catch(()=>{});
   $('#e-test').onclick=()=>safe(async()=>{toast(T('trying_login'));const r=await api('login/test',body());toast(T('login_ok',{used:fmt(r.storage.used),total:fmt(r.storage.total)}))});
 }
 (async()=>{try{L=await api('i18n');document.documentElement.lang=L.lang}catch(e){}go('browse');poll()})();

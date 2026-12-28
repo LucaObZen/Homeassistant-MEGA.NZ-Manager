@@ -8,6 +8,7 @@ from typing import Any
 
 from i18n import t
 from mega_session import FILE, FOLDER, MegaSession, NotFound, safe_name, split_path
+from quota import QuotaWait, quota
 from store import Job
 
 ALLOWED_ROOTS = ("/media", "/share", "/backup")
@@ -32,12 +33,22 @@ def safe_local(path: str, *, must_exist: bool = False) -> str:
     raise PathError(t("path_denied", path=path, roots=", ".join(ALLOWED_ROOTS)))
 
 
-def _progress(job: Job, name: str):
+def _gate(direction: str, size: int) -> None:
+    """Raise QuotaWait when a file of `size` bytes would exceed the 24h limit."""
+    ok, resume_at = quota.check(direction, size)
+    if not ok:
+        raise QuotaWait(direction, resume_at or time.time() + 60)
+
+
+def _progress(job: Job, name: str, direction: str = "down"):
     job.current = name
     job.current_pct = 0
+    last = [0]
 
     def cb(done: int, total: int) -> None:
         job.current_pct = int(done * 100 / total) if total else 100
+        quota.add(direction, max(done - last[0], 0))
+        last[0] = done
 
     return cb
 
@@ -76,7 +87,8 @@ def download(s: MegaSession, job: Job, remote_path: str, local_dir: str) -> None
         if not overwrite and _same_size(dest, size):
             job.say(t("already", rel=rel))
         else:
-            cb = _progress(job, rel)
+            _gate("down", size)
+            cb = _progress(job, rel, "down")
             try:
                 s.download_node(h, n, dest_dir, parts[-1], progress_cb=cb, cancel_cb=job.cancelled)
             except InterruptedError:
@@ -130,7 +142,8 @@ def upload(
         if existing is not None and int(existing.get("s", -1)) == size:
             job.say(t("already", rel=rel))
         else:
-            cb = _progress(job, rel)
+            _gate("up", size)
+            cb = _progress(job, rel, "up")
             try:
                 s.upload_file(full, rdir, name, progress_cb=cb, cancel_cb=job.cancelled)
             except InterruptedError:
@@ -184,7 +197,8 @@ def run_backup(s: MegaSession, job: Job, cfg: dict[str, Any]) -> None:
         if job.cancelled():
             raise InterruptedError
         name = os.path.basename(p)
-        cb = _progress(job, name)
+        _gate("up", os.path.getsize(p))
+        cb = _progress(job, name, "up")
         s.upload_file(p, remote, name, progress_cb=cb, cancel_cb=job.cancelled)
         job.bytes_done += os.path.getsize(p)
         job.files_done += 1
@@ -237,7 +251,8 @@ def download_sync(s: MegaSession, job: Job, remote: str, local: str) -> None:
         dest = os.path.join(dest_dir, parts[-1])
         size = int(n.get("s", 0))
         if not _same_size(dest, size):
-            cb = _progress(job, rel)
+            _gate("down", size)
+            cb = _progress(job, rel, "down")
             try:
                 s.download_node(h, n, dest_dir, parts[-1], progress_cb=cb, cancel_cb=job.cancelled)
                 job.bytes_done += size
@@ -250,3 +265,10 @@ def download_sync(s: MegaSession, job: Job, remote: str, local: str) -> None:
         job.files_done += 1
     job.current = ""
     job.say(t("sync_done"))
+
+
+# ------------------------------------------------------------------ public link
+def download_link(job: Job, url: str, local_dir: str) -> None:
+    import public_links
+
+    public_links.download_link(job, url, local_dir, _progress, _gate)

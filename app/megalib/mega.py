@@ -36,6 +36,9 @@ class Mega:
         self.sequence_num = random.randint(0, 0xFFFFFFFF)
         self.request_id = make_id(10)
         self._trash_folder_node_id = None
+        # extra query parameters added to every API request, e.g. {'n': folder}
+        # to work inside a public folder link
+        self.api_params = {}
 
         if options is None:
             options = {}
@@ -149,21 +152,24 @@ class Mega:
             sid = binascii.unhexlify('0' + sid if len(sid) % 2 else sid)
             self.sid = base64_url_encode(sid[:43])
 
-    def _api_request(self, data):
+    def _api_request(self, data, extra_params=None):
         # Retry with exponential backoff on EAGAIN (-3); replaces tenacity.
         delay = 2
         for attempt in range(6):
             try:
-                return self._api_request_once(data)
+                return self._api_request_once(data, extra_params)
             except RuntimeError:
                 if attempt == 5:
                     raise
                 time.sleep(delay)
                 delay = min(delay * 2, 60)
 
-    def _api_request_once(self, data):
+    def _api_request_once(self, data, extra_params=None):
         params = {'id': self.sequence_num}
         self.sequence_num += 1
+        params.update(self.api_params)
+        if extra_params:
+            params.update(extra_params)
 
         if self.sid:
             params.update({'sid': self.sid})
@@ -651,7 +657,8 @@ class Mega:
         nodes = self.get_files()
         return self.get_folder_link(nodes[node_id])
 
-    def download_url(self, url, dest_path=None, dest_filename=None):
+    def download_url(self, url, dest_path=None, dest_filename=None,
+                     progress_cb=None, cancel_cb=None):
         """
         Download a file by it's public url
         """
@@ -664,6 +671,8 @@ class Mega:
             dest_path=dest_path,
             dest_filename=dest_filename,
             is_public=True,
+            progress_cb=progress_cb,
+            cancel_cb=cancel_cb,
         )
 
     def _download_file(self,
