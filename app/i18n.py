@@ -151,6 +151,8 @@ S: dict[str, tuple[str, str]] = {
     "link_error": ("Link error: {err}", "Errore sul link: {err}"),
     "warn_dup": ("{n} items in this folder share the same name with another item. They are marked with their MEGA code (ID) and size; check which one is the right one before downloading or deleting.", "{n} elementi in questa cartella hanno lo stesso nome di un altro elemento. Sono contrassegnati con il codice MEGA (ID) e la dimensione: controlla quale è quello giusto prima di scaricare o eliminare."),
     "dup_tag": ("duplicate · ID {id}", "duplicato · ID {id}"),
+    "btn_diag": ("Diagnostics", "Diagnostica"),
+    "diag_title": ("Raw MEGA data for this folder", "Dati grezzi di MEGA per questa cartella"),
     "st_queued": ("queued", "in coda"),
     "st_running": ("running", "in corso"),
     "st_done": ("done", "finito"),

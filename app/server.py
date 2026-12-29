@@ -217,6 +217,39 @@ def remote_list():
     return jsonify(path=base, items=items, hidden=hidden, dups=sum(1 for i in items if i["dup"]))
 
 
+@app.get("/api/node-info")
+def api_node_info():
+    """Raw view of the current folder, its ancestors and the special folders."""
+    path = request.args.get("path", "")
+    session.tree(force=True)
+    tree = session.tree()
+    handle, node = session.resolve(path)
+
+    def brief(h, d):
+        return {
+            "handle": h,
+            "parent": d.get("p"),
+            "type": {0: "file", 1: "folder", 2: "root", 3: "inbox", 4: "rubbish"}.get(d.get("t"), d.get("t")),
+            "name": (d.get("a") or {}).get("n"),
+            "size": d.get("s"),
+            "ts": d.get("ts"),
+        }
+
+    chain, h, guard = [], handle, 0
+    while h and guard < 50:
+        d = tree.get(h)
+        if not d:
+            chain.append({"handle": h, "missing": True})
+            break
+        chain.append(brief(h, d))
+        h, guard = d.get("p"), guard + 1
+    special = [brief(h, d) for h, d in tree.items() if d.get("t") in (2, 3, 4)]
+    bin_ids = {x["handle"] for x in special if x["type"] == "rubbish"}
+    in_bin = [brief(h, d) for h, d in tree.items() if d.get("p") in bin_ids]
+    kids = [brief(h, d) for h, d in session.children(handle)]
+    return jsonify(folder=brief(handle, node), chain=chain, children=kids, special=special, rubbish=in_bin)
+
+
 @app.get("/api/diagnostics")
 def api_diagnostics():
     session.tree(force=True)

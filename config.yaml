@@ -1,5 +1,5 @@
 name: MEGA Manager
-version: "0.3.1"
+version: "0.3.2"
 slug: mega_manager
 description: Browse, download, upload and sync MEGA.nz, and upload Home Assistant backups to MEGA
 url: https://mega.nz
