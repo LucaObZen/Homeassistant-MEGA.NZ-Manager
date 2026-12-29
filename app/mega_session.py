@@ -184,16 +184,29 @@ class MegaSession:
         out.sort(key=lambda hd: (hd[1]["t"] != FOLDER, hd[1]["a"].get("n", "").lower()))
         return out
 
+    def segment(self, name: str, handle: str, dup: bool) -> str:
+        """Path segment for a child: `name`, or `name#handle` when the name is not unique."""
+        return f"{name}#{handle}" if dup else name
+
+    def match(self, parent: str, seg: str) -> tuple[str, dict] | None:
+        """Find a child by `name#handle` (exact) or, failing that, by name (first one)."""
+        kids = self.children(parent)
+        if "#" in seg:
+            name, _, hh = seg.rpartition("#")
+            for h, d in kids:
+                if h == hh and d["a"].get("n") == name:
+                    return h, d
+        for h, d in kids:
+            if d["a"].get("n") == seg:
+                return h, d
+        return None
+
     def resolve(self, path: str) -> tuple[str, dict]:
         tree = self.tree()
         parent = self.root_id()
         node = (parent, tree[parent])
         for name in split_path(path):
-            nxt = None
-            for h, d in self.children(parent):
-                if d["a"].get("n") == name:
-                    nxt = (h, d)
-                    break
+            nxt = self.match(parent, name)
             if nxt is None:
                 raise NotFound(t("not_found_mega", path=path))
             node = nxt
@@ -205,6 +218,9 @@ class MegaSession:
             if d["a"].get("n") == name:
                 return h, d
         return None
+
+    def folder_size(self, handle: str) -> int:
+        return sum(int(d.get("s", 0)) for _, _, d in self.walk(handle))
 
     def walk(self, handle: str, prefix: str = "") -> Iterator[tuple[str, str, dict]]:
         """Yield (relative_path, handle, node) for every file below `handle`."""
@@ -225,7 +241,7 @@ class MegaSession:
         with self._lock:
             parent = self.root_id()
             for name in split_path(path):
-                found = self.find_child(parent, name)
+                found = self.match(parent, name)
                 if found is None or found[1]["t"] != FOLDER:
                     res = self.call(lambda m: m._mkdir(name=name, parent_node_id=parent))
                     new = res["f"][0]["h"]

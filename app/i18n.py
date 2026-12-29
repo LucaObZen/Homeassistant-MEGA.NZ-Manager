@@ -149,6 +149,8 @@ S: dict[str, tuple[str, str]] = {
     "link_gone": ("The link does not exist anymore or was removed", "Il link non esiste più o è stato rimosso"),
     "link_overquota": ("MEGA refused the transfer: its own download quota for your IP is exhausted. Try again later.", "MEGA ha rifiutato il trasferimento: la sua quota di download per il tuo IP è esaurita. Riprova più tardi."),
     "link_error": ("Link error: {err}", "Errore sul link: {err}"),
+    "warn_dup": ("{n} items in this folder share the same name with another item. They are marked with their MEGA code (ID) and size; check which one is the right one before downloading or deleting.", "{n} elementi in questa cartella hanno lo stesso nome di un altro elemento. Sono contrassegnati con il codice MEGA (ID) e la dimensione: controlla quale è quello giusto prima di scaricare o eliminare."),
+    "dup_tag": ("duplicate · ID {id}", "duplicato · ID {id}"),
     "st_queued": ("queued", "in coda"),
     "st_running": ("running", "in corso"),
     "st_done": ("done", "finito"),

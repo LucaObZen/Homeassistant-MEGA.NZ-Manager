@@ -192,19 +192,29 @@ def remote_list():
     items = []
     base = "/".join(p for p in path.split("/") if p)
     hidden = [x for x in session.dropped() if x["parent"] == handle and x["reason"] != "name_unreadable"]
-    for h, d in session.children(handle):
+    kids = session.children(handle)
+    seen: dict[tuple[str, bool], int] = {}
+    for _, d in kids:
+        key = (d["a"].get("n", ""), d["t"] == FOLDER)
+        seen[key] = seen.get(key, 0) + 1
+    for h, d in kids:
         name = d["a"].get("n", "")
+        dup = seen[(name, d["t"] == FOLDER)] > 1
+        seg = session.segment(name, h, dup)
+        size = int(d.get("s", 0)) if d["t"] == FILE else (session.folder_size(h) if dup else None)
         items.append(
             {
                 "name": name,
-                "path": f"{base}/{name}" if base else name,
+                "path": f"{base}/{seg}" if base else seg,
+                "dup": dup,
+                "handle": h,
                 "type": "folder" if d["t"] == FOLDER else "file",
-                "size": int(d.get("s", 0)) if d["t"] == FILE else None,
+                "size": size,
                 "ts": d.get("ts"),
                 "locked": bool(d.get("unreadable")),
             }
         )
-    return jsonify(path=base, items=items, hidden=hidden)
+    return jsonify(path=base, items=items, hidden=hidden, dups=sum(1 for i in items if i["dup"]))
 
 
 @app.get("/api/diagnostics")

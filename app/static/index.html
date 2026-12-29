@@ -103,14 +103,14 @@ async function vBrowse(refresh){
   const [d,st]=await Promise.all([safe(()=>api('remote/list?path='+encodeURIComponent(rpath)+(refresh?'&refresh=1':''))),safe(()=>api('storage'))]);
   if(!d){$('#main').innerHTML='<div class=card>'+T('cannot_read')+'</div>';return}
   const parts=d.path?d.path.split('/'):[];let acc='';
-  const crumb=['<a data-p="">☁️ MEGA</a>',...parts.map(p=>{acc+=(acc?'/':'')+p;return`<a data-p="${esc(acc)}">${esc(p)}</a>`})].join(' / ');
+  const crumb=['<a data-p="">☁️ MEGA</a>',...parts.map(p=>{acc+=(acc?'/':'')+p;return`<a data-p="${esc(acc)}">${esc(p.replace(/#[A-Za-z0-9_-]{8}$/,''))}</a>`})].join(' / ');
   const pct=st?Math.round(st.used*100/st.total):0;
-  const warn=(d.hidden&&d.hidden.length?`<div class=card style="border-color:var(--bad)"><b>${T('warn_hidden',{n:d.hidden.length})}</b><pre>${esc(d.hidden.map(x=>x.type+' · '+fmt(x.size)+' · '+when(x.ts)+' · '+x.reason+' · '+x.handle).join('\n'))}</pre></div>`:'')+(d.items.some(i=>i.locked)?`<div class="card mut">${T('warn_locked')}</div>`:'');
+  const warn=(d.hidden&&d.hidden.length?`<div class=card style="border-color:var(--bad)"><b>${T('warn_hidden',{n:d.hidden.length})}</b><pre>${esc(d.hidden.map(x=>x.type+' · '+fmt(x.size)+' · '+when(x.ts)+' · '+x.reason+' · '+x.handle).join('\n'))}</pre></div>`:'')+(d.dups?`<div class=card style="border-color:var(--bad)">${T('warn_dup',{n:d.dups})}</div>`:'')+(d.items.some(i=>i.locked)?`<div class="card mut">${T('warn_locked')}</div>`:'');
   $('#main').innerHTML=warn+`<div class=card>${st?`<div class=row><span class=grow>${T('storage',{used:fmt(st.used),total:fmt(st.total)})}</span><span class=mut>${pct}%</span></div><div class=bar><i style="width:${pct}%"></i></div>`:''}</div>
   <div class=card><div class=crumb id=crumb>${crumb}</div>
   <div class=row style="margin-bottom:8px"><button class=g id=b-up>${T('btn_upload')}</button><button class=g id=b-mk>${T('btn_folder')}</button><button class=g id=b-dl>${T('btn_dl_folder')}</button><button class=g id=b-rf>🔄</button></div>
   <table><tr><th>${T('col_name')}</th><th class=r>${T('col_size')}</th><th class=r>${T('col_modified')}</th><th></th></tr>
-  ${d.items.map((i,n)=>`<tr><td class=n>${i.type==='folder'?`📁 <a class=l data-open="${n}">${esc(i.name)}</a>`:'📄 '+esc(i.name)}</td><td class="r mut">${fmt(i.size)}</td><td class="r mut">${when(i.ts)}</td>
+  ${d.items.map((i,n)=>`<tr><td class=n>${i.type==='folder'?`📁 <a class=l data-open="${n}">${esc(i.name)}</a>`:'📄 '+esc(i.name)}${i.dup?` <span class=mut>(${esc(T('dup_tag',{id:i.handle}))})</span>`:''}</td><td class="r mut">${fmt(i.size)}</td><td class="r mut">${when(i.ts)}</td>
   <td class=r><button class=g data-a=dl data-n=${n} title="${T('tt_download')}">⬇️</button> <button class=g data-a=ln data-n=${n} title="${T('tt_link')}">🔗</button> <button class=g data-a=rn data-n=${n} title="${T('tt_rename')}">✏️</button> <button class="g d" data-a=rm data-n=${n} title="${T('tt_delete')}">🗑️</button></td></tr>`).join('')||'<tr><td colspan=4 class=mut>'+T('folder_empty')+'</td></tr>'}</table></div>`;
   $('#crumb').onclick=e=>{if(e.target.dataset.p!==undefined){rpath=e.target.dataset.p;vBrowse()}};
   $('#b-rf').onclick=()=>vBrowse(true);
